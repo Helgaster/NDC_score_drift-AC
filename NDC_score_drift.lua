@@ -3,6 +3,7 @@
 -- Дрифт-очки идут всегда (соло / лидер / погоня).
 -- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
 -- Плашка CHASE: цель — машина впереди или сбоку вплотную.
+-- Без рамок: фон полностью прозрачный, читаемость держит тень текста.
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке)
@@ -34,8 +35,6 @@ chaseFade     = 0.5,   -- плавность появления/скрытия �
 
 --============================== ОФОРМЛЕНИЕ ==============================
 local A = {
-bgAlpha    = 0.10,                        -- прозрачность фона
-border     = rgbm(0.45, 0.55, 0.75, 0.35),-- тонкая рамка
 gauge      = rgbm(0.55, 0.60, 0.72, 0.55),-- дуга шкалы (серая, как на образце)
 gaugeGlow  = rgbm(0.55, 0.60, 0.72, 0.12),-- ореол дуги
 tick       = rgbm(0.70, 0.75, 0.85, 0.55),-- деления
@@ -50,8 +49,9 @@ colorTotal = rgbm(0.80, 0.85, 0.92, 0.85),-- TOTAL
 colorSpin  = rgbm(1.00, 0.28, 0.22, 1.00),-- разворот
 colorDiag  = rgbm(1.00, 0.65, 0.20, 0.70),-- диагностика
 colorError = rgbm(1.00, 0.30, 0.30, 1.00),-- ошибка
-chaseBorder= rgbm(1.00, 0.55, 0.15, 0.90),-- рамка CHASE
-chaseBonus = rgbm(1.00, 0.80, 0.40, 1.00),-- текст бонуса
+chaseTitle = rgbm(1.00, 0.75, 0.30, 1.00),-- заголовок CHASE
+chaseBonus = rgbm(1.00, 0.80, 0.40, 1.00),-- процент бонуса
+chasePts   = rgbm(0.55, 1.00, 0.55, 1.00),-- набранные очки погони
 }
 
 -- Совместимость: в новых версиях Lua math.atan2 убрали
@@ -71,6 +71,7 @@ total = 0, current = 0, best = 0, combo = 1,
 sinceDrift = 99, driftTime = 0,
 pointsRate = 0, angle = 0,
 chaseBonus = 0, chaseGap = nil, chaseHold = 0, chaseAlpha = 0,
+chaseGained = 0,
 spinFlash = 0,
 }
 
@@ -228,6 +229,7 @@ if gap ~= nil and gap <= C.pointZone and S.pointsRate > 0 and gap >= C.contactZo
   S.chaseHold = C.comboHold
   local extra = S.pointsRate * S.chaseBonus * dt
   S.current = S.current + extra
+  S.chaseGained = S.chaseGained + extra
 elseif S.chaseHold > 0 then
   S.chaseHold = math.max(0, S.chaseHold - dt)
   if S.chaseHold <= 0 then S.chaseBonus = 0 end
@@ -272,7 +274,8 @@ ui.popFont()
 end
 
 local function centerTextShadowed(text, font, cx, y, color)
-centerText(text, font, cx + 1, y + 1, rgbm(0, 0, 0, 0.85))
+centerText(text, font, cx + 1, y + 1, rgbm(0, 0, 0, 0.9))
+centerText(text, font, cx + 2, y + 2, rgbm(0, 0, 0, 0.5))
 centerText(text, font, cx, y, color)
 end
 
@@ -283,6 +286,11 @@ ui.textColored(text, color)
 ui.popFont()
 end
 
+local function leftTextShadowed(text, font, x, y, color)
+leftText(text, font, x + 1, y + 1, rgbm(0, 0, 0, 0.9))
+leftText(text, font, x, y, color)
+end
+
 local function rightText(text, font, x, y, color)
 ui.pushFont(font)
 local ok, ts = pcall(ui.measureText, text)
@@ -290,6 +298,11 @@ if not ok or not ts then ts = vec2(#text * 10, 20) end
 ui.setCursor(vec2(x - ts.x, y))
 ui.textColored(text, color)
 ui.popFont()
+end
+
+local function rightTextShadowed(text, font, x, y, color)
+rightText(text, font, x + 1, y + 1, rgbm(0, 0, 0, 0.9))
+rightText(text, font, x, y, color)
 end
 
 -- Безопасная линия: в разных сборках CSP бывает разный набор функций
@@ -316,7 +329,7 @@ local ang = math.pi * (1 + t)   -- 180° .. 360°
 return vec2(cx + r * math.cos(ang), cy + r * math.sin(ang))
 end
 
--- Дуга из коротких отрезков: вместо drawLineStrip, которой нет в вашей сборке
+-- Дуга из коротких отрезков
 local function drawArc(cx, cy, r, color, width, segments)
 local n = segments or 40
 for i = 0, n - 1 do
@@ -356,10 +369,7 @@ local yMain = h * 0.10
 
 ui.beginTransparentWindow("ndcDrift", vec2(math.floor(cx - pw / 2), math.floor(yMain)), vec2(pw, ph))
 
--- Прозрачная подложка и тонкая рамка
-ui.drawRectFilled(vec2(0, 0), vec2(pw, ph), rgbm(0.02, 0.04, 0.10, A.bgAlpha), 0, 18)
-ui.drawRect(vec2(0, 0), vec2(pw, ph), A.border, 1.5, 18)
-
+-- Рамки и заливки нет: панель полностью прозрачна, форма дают дуга и текст с тенью
 local gcx, gcy, gr = pw / 2, 108, 78
 
 -- Дуга шкалы с делениями и маркером угла
@@ -375,48 +385,46 @@ centerTextShadowed(string.format("%d", math.floor(S.total + S.current)), ui.Font
 centerTextShadowed(string.format("×%.1f", S.combo), ui.Font.Main, gcx, 104, A.colorCombo)
 
 -- Прирост слева, BEST справа
-leftText(string.format("+%d/S", math.floor(S.pointsRate)), ui.Font.Main, 14, 104, A.colorRate)
-rightText("BEST " .. fmtScore(S.best), ui.Font.Main, pw - 14, 104, A.colorBest)
+leftTextShadowed(string.format("+%d/S", math.floor(S.pointsRate)), ui.Font.Main, 14, 104, A.colorRate)
+rightTextShadowed("BEST " .. fmtScore(S.best), ui.Font.Main, pw - 14, 104, A.colorBest)
 
 -- TOTAL внизу
 centerTextShadowed("TOTAL " .. fmtScore(S.total), ui.Font.Main, gcx, 132, A.colorTotal)
 
 -- Диагностика: ошибка — красным, обычное состояние — приглушённым оранжевым
 if string.find(diagText, "ОШИБКА") then
-  centerText(diagText, ui.Font.Main, gcx, 158, A.colorError)
+  centerTextShadowed(diagText, ui.Font.Main, gcx, 158, A.colorError)
 else
-  centerText(diagText, ui.Font.Main, gcx, 158, A.colorDiag)
+  centerTextShadowed(diagText, ui.Font.Main, gcx, 158, A.colorDiag)
 end
 
 ui.endTransparentWindow()
 
--- Плашка погони: прозрачный центр, оранжевая окантовка
+-- Плашка погони: без фона и рамки, только текст с тенью
 local a = S.chaseAlpha
 if a > 0.01 then
-  ui.beginTransparentWindow("ndcDriftChase", vec2(math.floor(cx - 160), math.floor(yMain + ph + 12)), vec2(320, 56))
-  ui.drawRectFilled(vec2(0, 0), vec2(320, 56), rgbm(0.90, 0.40, 0.05, 0.08 * a), 0, 14)
-  ui.drawRect(vec2(0, 0), vec2(320, 56), rgbm(A.chaseBorder.r, A.chaseBorder.g, A.chaseBorder.b, A.chaseBorder.a * a), 1.5, 14)
+  ui.beginTransparentWindow("ndcDriftChase", vec2(math.floor(cx - 160), math.floor(yMain + ph + 12)), vec2(320, 74))
   local gapPart = "—"
   if S.chaseGap ~= nil then gapPart = string.format("%.1f м", S.chaseGap) end
-  centerTextShadowed("CHASE · " .. gapPart, ui.Font.Title, 160, 4, rgbm(1, 1, 1, a))
+  centerTextShadowed("CHASE · " .. gapPart, ui.Font.Title, 160, 4, rgbm(A.chaseTitle.r, A.chaseTitle.g, A.chaseTitle.b, a))
   if S.chaseBonus > 0 then
     centerTextShadowed(string.format("бонус +%d%% к очкам", math.floor(S.chaseBonus * 100 + 0.5)),
       ui.Font.Main, 160, 34, rgbm(A.chaseBonus.r, A.chaseBonus.g, A.chaseBonus.b, a))
+    centerTextShadowed(string.format("набрано +%d", math.floor(S.chaseGained)),
+      ui.Font.Main, 160, 54, rgbm(A.chasePts.r, A.chasePts.g, A.chasePts.b, a))
   else
-    centerText("очков нет — зазор больше " .. C.pointZone .. " м",
+    centerTextShadowed("очков нет — зазор больше " .. C.pointZone .. " м",
       ui.Font.Main, 160, 34, rgbm(1, 1, 1, 0.65 * a))
   end
   ui.endTransparentWindow()
 end
 
--- Предупреждение о развороте
+-- Предупреждение о развороте: только текст с тенью
 if S.spinFlash > 0 then
   local fa = math.min(1, S.spinFlash)
-  local yS = yMain + ph + (a > 0.01 and 82 or 14)
+  local yS = yMain + ph + (a > 0.01 and 96 or 14)
   ui.beginTransparentWindow("ndcDriftSpin", vec2(math.floor(cx - 120), math.floor(yS)), vec2(240, 36))
-  ui.drawRectFilled(vec2(0, 0), vec2(240, 36), rgbm(1.0, 0.25, 0.18, 0.12 * fa), 0, 12)
-  ui.drawRect(vec2(0, 0), vec2(240, 36), rgbm(1.0, 0.28, 0.22, 0.90 * fa), 1.5, 12)
-  centerTextShadowed("SPIN OUT", ui.Font.Title, 120, 3, rgbm(1.0, 0.35, 0.28, fa))
+  centerTextShadowed("SPIN OUT", ui.Font.Title, 120, 3, rgbm(A.colorSpin.r, A.colorSpin.g, A.colorSpin.b, fa))
   ui.endTransparentWindow()
 end
 end
