@@ -1,9 +1,8 @@
 -- NDC Drift Score — дрифт-худ с бонусом за погоню -------------------------
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Дрифт-очки идут всегда (соло / лидер / погоня).
--- Плашка CHASE появляется, когда впереди есть машина, показывает расстояние.
--- Очки за погоню капают только ближе pointZone метров — независимо
--- от того, каким по счёту ты подключился на сервер.
+-- Плашка CHASE появляется только когда ВПЕРЕДИ есть машина (по ходу движения).
+-- Кто едет позади — плашку не включает, даже вплотную.
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке, синим цветом)
@@ -23,6 +22,7 @@ comboDecay    = 0.5,   -- скорость спада множителя пос�
 chaseMaxDist  = 60,    -- дальше цели плашка не показывается (м)
 pointZone     = 10,    -- очки за погоню только ближе этого расстояния (м)
 minZone       = 2.5,   -- вплотную к бамперу очки не растут (защита от контакта)
+aheadMin      = 2.0,   -- минимум метров вперёд по ходу движения, чтобы цель считалась «впереди»
 chaseBonusMin = 0.15,  -- +15% очков на границе зоны pointZone
 chaseBonusMax = 1.00,  -- +100% очков вплотную
 chaseNeedSpeed= 20,    -- цель должна ехать быстрее (км/ч), чтобы дать бонус
@@ -89,7 +89,7 @@ if not okV or vel == nil then diagText = "нет velocity" return end
 local speedMs = vel:length()
 local speedKmh = speedMs * 3.6
 
--- Курс машины: сначала пробуем heading, запасной вариант — look
+-- Курс машины (для угла заноса): сначала heading, запасной вариант — look
 local fx, fz = 0, 1
 local dirSource = "нет курса"
 local okH, heading = pcall(function() return car.heading end)
@@ -102,6 +102,13 @@ else
     fx, fz = look.x, look.z
     dirSource = "look"
   end
+end
+
+-- НАПРАВЛЕНИЕ ДВИЖЕНИЯ (для проверки «кто впереди»):
+-- в дрифте нос повёрнут, поэтому «впереди» меряем по вектору скорости.
+local dirX, dirZ = fx, fz
+if speedMs > 3 then
+  dirX, dirZ = vel.x / speedMs, vel.z / speedMs
 end
 
 local inPit = false
@@ -149,8 +156,8 @@ else
   S.pointsRate = 0
 end
 
--- Поиск цели: ближайшая машина ВПЕРЕДИ по курсу.
--- Порядок подключения не важен — смотрим только на геометрию.
+-- Поиск цели: ближайшая машина ВПЕРЕДИ ПО ХОДУ ДВИЖЕНИЯ.
+-- Порядок подключения не важен. Машина сзади целью не является никогда.
 local target, dist = nil, math.huge
 local carsCount = 1
 pcall(function() carsCount = sim.carsCount end)
@@ -169,16 +176,18 @@ for i = 0, carsCount - 1 do
         if okPos and cpos ~= nil then
           local rel = cpos - car.position
           local d = rel:length()
+          -- Проекция на направление движения: больше нуля = впереди по ходу
+          local proj = rel.x * dirX + rel.z * dirZ
+          local isAhead = proj > C.aheadMin
           if d < nearestAnyDist then
             nearestAnyDist = d
             nearestAny = c
-            nearestAhead = (rel.x * fx + rel.z * fz) > 0
+            nearestAhead = isAhead
             local okSpd, cSpd = pcall(function() return c.speedKmh end)
             if okSpd and cSpd then nearestSpd = cSpd else nearestSpd = 0 end
           end
-          -- Кандидат в цели: впереди по курсу, в радиусе, едет
-          if d > C.minZone and d < C.chaseMaxDist
-             and (rel.x * fx + rel.z * fz) > 0 then
+          -- Кандидат в цели: строго впереди по ходу, в радиусе
+          if isAhead and d > C.minZone and d < C.chaseMaxDist then
             local okSpd2, cSpd2 = pcall(function() return c.speedKmh end)
             if okSpd2 and cSpd2 and cSpd2 > C.chaseNeedSpeed and d < dist then
               target = c
