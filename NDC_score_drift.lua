@@ -1,10 +1,10 @@
 -- NDC Drift Score — дрифт-худ в стиле спидометра с дугой -----------------
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
--- Дрифт-очки идут всегда (соло / лидер / погоня).
+-- Центральная цифра — очки ТЕКУЩЕГО заезда: при срыве дрифта обнуляется.
+-- BEST — лучший заезд сессии, TOTAL — общий счёт за сессию.
 -- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
 -- Плашка CHASE: цель — машина впереди или сбоку вплотную.
--- Без рамок: фон полностью прозрачный, читаемость держит тень текста.
--- Гамма: сине-голубая. CHASE / BEST / TOTAL — латиницей по просьбе автора.
+-- Без рамок: фон полностью прозрачный, гамма сине-голубая.
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке)
@@ -42,8 +42,8 @@ tick       = rgbm(0.65, 0.72, 0.85, 0.55),-- деления
 needle     = rgbm(0.40, 0.70, 1.00, 1.00),-- маркер угла, синий
 needleHot  = rgbm(1.00, 0.60, 0.10, 1.00),-- маркер в сильном заносе
 colorAngle = rgbm(0.50, 0.75, 1.00, 0.95),-- градусы, голубой
-colorValue = rgbm(1.00, 1.00, 1.00, 1.00),-- очки
-colorCombo = rgbm(0.40, 0.70, 1.00, 1.00),-- комбо, синий (был фиолетовый)
+colorValue = rgbm(1.00, 1.00, 1.00, 1.00),-- очки текущего заезда
+colorCombo = rgbm(0.40, 0.70, 1.00, 1.00),-- комбо, синий
 colorRate  = rgbm(0.70, 0.85, 1.00, 0.90),-- прирост слева
 colorBest  = rgbm(1.00, 0.85, 0.30, 1.00),-- BEST, жёлтый акцент
 colorTotal = rgbm(0.75, 0.85, 0.95, 0.90),-- TOTAL
@@ -85,6 +85,13 @@ local function fmtScore(n)
 if n >= 1000000 then return string.format("%.1fm", n / 1000000) end
 if n >= 1000 then return string.format("%dk", n / 1000) end
 return string.format("%d", math.floor(n + 0.5))
+end
+
+-- Заезд завершён: очки уходят в общий счёт и в рекорд, заезд обнуляется
+local function closeRun()
+if S.current > S.best then S.best = S.current end
+S.total = S.total + S.current
+S.current = 0
 end
 
 -- Индекс машины игрока: в мультиплеере игрок не всегда под номером 0
@@ -146,7 +153,7 @@ if speedMs > C.minSpeedKmh / 3.6 and not inPit then
   local a = math.abs(angle)
 
   if a > C.maxAngle then
-    -- Разворот: текущий дрифт сгорает, множитель сбрасывается
+    -- Разворот: заезд сгорает ЦЕЛИКОМ — очков нет, в TOTAL не уходят
     if S.combo > 1 then S.spinFlash = 1.2 end
     S.current = 0
     S.combo = 1
@@ -171,19 +178,17 @@ if drifting then
   S.combo = math.min(C.comboMax, S.combo + C.comboRise * dt)
   S.sinceDrift = 0
   S.driftTime = S.driftTime + dt
+  -- Живой рекорд: если текущий заезд уже лучше лучшего — обновляем сразу
+  if S.current > S.best then S.best = S.current end
 else
   S.sinceDrift = S.sinceDrift + dt
   if S.sinceDrift > C.comboHold then
-    S.total = S.total + S.current
-    S.current = 0
+    -- Пауза затянулась: заезд завершён, очки уходят в TOTAL, счётчик — в ноль
+    closeRun()
     S.combo = math.max(1, S.combo - C.comboDecay * dt)
   end
   S.pointsRate = 0
 end
-
--- Рекорд сессии
-local now = S.total + S.current
-if now > S.best then S.best = now end
 
 -- Поиск цели: машина ВПЕРЕДИ ПО ХОДУ ДВИЖЕНИЯ или РЯДОМ ВПЛОТНУЮ
 local target, dist = nil, math.huge
@@ -231,6 +236,7 @@ if gap ~= nil and gap <= C.pointZone and S.pointsRate > 0 and gap >= C.contactZo
   local extra = S.pointsRate * S.chaseBonus * dt
   S.current = S.current + extra
   S.chaseGained = S.chaseGained + extra
+  if S.current > S.best then S.best = S.current end
 elseif S.chaseHold > 0 then
   S.chaseHold = math.max(0, S.chaseHold - dt)
   if S.chaseHold <= 0 then S.chaseBonus = 0 end
@@ -378,17 +384,17 @@ drawGauge(gcx, gcy, gr, S.angle)
 -- Градусы под вершиной дуги
 centerTextShadowed(string.format("%d°", math.floor(math.abs(S.angle) + 0.5)), ui.Font.Main, gcx, 34, A.colorAngle)
 
--- Крупные очки
-centerTextShadowed(string.format("%d", math.floor(S.total + S.current)), ui.Font.Title, gcx, 60, A.colorValue)
+-- Крупная цифра: очки ТЕКУЩЕГО заезда (сбрасывается при срыве)
+centerTextShadowed(string.format("%d", math.floor(S.current)), ui.Font.Title, gcx, 60, A.colorValue)
 
 -- Комбо по центру, синее
 centerTextShadowed(string.format("×%.1f", S.combo), ui.Font.Main, gcx, 104, A.colorCombo)
 
--- Прирост слева, BEST справа
+-- Прирост слева, BEST (лучший заезд) справа
 leftTextShadowed(string.format("+%d/СЕК", math.floor(S.pointsRate)), ui.Font.Main, 14, 104, A.colorRate)
 rightTextShadowed("BEST " .. fmtScore(S.best), ui.Font.Main, pw - 14, 104, A.colorBest)
 
--- TOTAL внизу
+-- TOTAL внизу: общий счёт за сессию
 centerTextShadowed("TOTAL " .. fmtScore(S.total), ui.Font.Main, gcx, 132, A.colorTotal)
 
 -- Диагностика: ошибка — красным, обычное состояние — приглушённым синим
