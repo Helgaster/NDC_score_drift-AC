@@ -1,8 +1,9 @@
 -- NDC Drift Score — дрифт-худ с бонусом за погоню -------------------------
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Дрифт-очки идут всегда (соло / лидер / погоня).
--- Плашка CHASE появляется только когда ВПЕРЕДИ есть машина (по ходу движения).
--- Кто едет позади — плашку не включает, даже вплотную.
+-- Плашка CHASE: цель — машина впереди или сбоку вплотную.
+-- Задним бампером к цели погоня не включается.
+-- Очки капают, когда зазор до цели меньше pointZone метров.
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке, синим цветом)
@@ -19,12 +20,13 @@ comboMax      = 10,
 comboHold     = 2.0,   -- пауза (сек), в течение которой дрифт можно продолжить
 comboDecay    = 0.5,   -- скорость спада множителя после паузы
 
-chaseMaxDist  = 60,    -- дальше цели плашка не показывается (м)
-pointZone     = 10,    -- очки за погоню только ближе этого расстояния (м)
-minZone       = 2.5,   -- вплотную к бамперу очки не растут (защита от контакта)
-aheadMin      = 2.0,   -- минимум метров вперёд по ходу движения, чтобы цель считалась «впереди»
+chaseMaxDist  = 60,    -- дальше цели плашка не показывается (м, между центрами)
+distanceOffset= 4.0,   -- вычет габаритов двух машин: зазор = дистанция центров минус это
+aheadBack     = -1.5,  -- цель считается, пока её центр не ушёл позади вашего дальше этого (м)
+pointZone     = 10,    -- очки за погоню, когда зазор меньше этого (м)
+contactZone   = 0.5,   -- зазор меньше этого = контакт, очки за погоню замирают
 chaseBonusMin = 0.15,  -- +15% очков на границе зоны pointZone
-chaseBonusMax = 1.00,  -- +100% очков вплотную
+chaseBonusMax = 1.00,  -- +100% очков при зазоре около нуля
 chaseNeedSpeed= 20,    -- цель должна ехать быстрее (км/ч), чтобы дать бонус
 chaseFade     = 0.5,   -- плавность появления/скрытия плашки, сек
 }
@@ -56,7 +58,7 @@ local S = {
 total = 0, current = 0, combo = 1,
 sinceDrift = 99, driftTime = 0,
 pointsRate = 0,
-chaseBonus = 0, chaseDist = nil, chaseHold = 0, chaseAlpha = 0,
+chaseBonus = 0, chaseGap = nil, chaseHold = 0, chaseAlpha = 0,
 spinFlash = 0,
 }
 
@@ -91,21 +93,17 @@ local speedKmh = speedMs * 3.6
 
 -- Курс машины (для угла заноса): сначала heading, запасной вариант — look
 local fx, fz = 0, 1
-local dirSource = "нет курса"
 local okH, heading = pcall(function() return car.heading end)
 if okH and heading ~= nil then
   fx, fz = math.sin(heading), math.cos(heading)
-  dirSource = "heading"
 else
   local okL, look = pcall(function() return car.look end)
   if okL and look ~= nil then
     fx, fz = look.x, look.z
-    dirSource = "look"
   end
 end
 
--- НАПРАВЛЕНИЕ ДВИЖЕНИЯ (для проверки «кто впереди»):
--- в дрифте нос повёрнут, поэтому «впереди» меряем по вектору скорости.
+-- Направление движения: «впереди» меряем по нему (в дрифте нос повёрнут)
 local dirX, dirZ = fx, fz
 if speedMs > 3 then
   dirX, dirZ = vel.x / speedMs, vel.z / speedMs
@@ -117,7 +115,7 @@ pcall(function() inPit = car.isInPitlane == true end)
 local drifting = false
 local angle = 0
 
-if dirSource ~= "нет курса" and speedMs > C.minSpeedKmh / 3.6 and not inPit then
+if speedMs > C.minSpeedKmh / 3.6 and not inPit then
   local vx, vz = vel.x, vel.z
   local long = vx * fx + vz * fz
   local lat = vx * fz - vz * fx
@@ -156,8 +154,9 @@ else
   S.pointsRate = 0
 end
 
--- Поиск цели: ближайшая машина ВПЕРЕДИ ПО ХОДУ ДВИЖЕНИЯ.
--- Порядок подключения не важен. Машина сзади целью не является никогда.
+-- Поиск цели: машина ВПЕРЕДИ ПО ХОДУ ДВИЖЕНИЯ или РЯДОМ ВПЛОТНУЮ.
+-- У заднего ведомого относительно лидера центр на ~4,5 м позади —
+-- порог aheadBack его отсекает, у лидера плашка не включается.
 local target, dist = nil, math.huge
 local carsCount = 1
 pcall(function() carsCount = sim.carsCount end)
@@ -176,9 +175,8 @@ for i = 0, carsCount - 1 do
         if okPos and cpos ~= nil then
           local rel = cpos - car.position
           local d = rel:length()
-          -- Проекция на направление движения: больше нуля = впереди по ходу
           local proj = rel.x * dirX + rel.z * dirZ
-          local isAhead = proj > C.aheadMin
+          local isAhead = proj > C.aheadBack
           if d < nearestAnyDist then
             nearestAnyDist = d
             nearestAny = c
@@ -186,8 +184,8 @@ for i = 0, carsCount - 1 do
             local okSpd, cSpd = pcall(function() return c.speedKmh end)
             if okSpd and cSpd then nearestSpd = cSpd else nearestSpd = 0 end
           end
-          -- Кандидат в цели: строго впереди по ходу, в радиусе
-          if isAhead and d > C.minZone and d < C.chaseMaxDist then
+          -- Кандидат: не позади оси, в радиусе, едет
+          if isAhead and d < C.chaseMaxDist then
             local okSpd2, cSpd2 = pcall(function() return c.speedKmh end)
             if okSpd2 and cSpd2 and cSpd2 > C.chaseNeedSpeed and d < dist then
               target = c
@@ -200,23 +198,24 @@ for i = 0, carsCount - 1 do
   end
 end
 
--- Бонус за погоню: только внутри зоны pointZone метров
-S.chaseDist = nil
+-- Зазор: дистанция центров минус габариты машин.
+-- При впритык бампером и боком даёт честные 0–1 м.
+local gap = nil
 if target ~= nil and dist < math.huge then
-  S.chaseDist = dist
-  if dist <= C.pointZone and S.pointsRate > 0 then
-    local t = clamp(1 - (dist - C.minZone) / (C.pointZone - C.minZone), 0, 1)
-    S.chaseBonus = C.chaseBonusMin + (C.chaseBonusMax - C.chaseBonusMin) * t
-    S.chaseHold = C.comboHold
-    local extra = S.pointsRate * S.chaseBonus * dt
-    S.current = S.current + extra
-  elseif S.chaseHold > 0 then
-    S.chaseHold = math.max(0, S.chaseHold - dt)
-  else
-    S.chaseBonus = 0
-  end
+  gap = math.max(0, dist - C.distanceOffset)
+end
+S.chaseGap = gap
+
+-- Бонус за погоню: зазор меньше pointZone
+if gap ~= nil and gap <= C.pointZone and S.pointsRate > 0 and gap >= C.contactZone then
+  local t = clamp(1 - (gap - C.contactZone) / (C.pointZone - C.contactZone), 0, 1)
+  S.chaseBonus = C.chaseBonusMin + (C.chaseBonusMax - C.chaseBonusMin) * t
+  S.chaseHold = C.comboHold
+  local extra = S.pointsRate * S.chaseBonus * dt
+  S.current = S.current + extra
 elseif S.chaseHold > 0 then
   S.chaseHold = math.max(0, S.chaseHold - dt)
+  if S.chaseHold <= 0 then S.chaseBonus = 0 end
 else
   S.chaseBonus = 0
 end
@@ -238,11 +237,11 @@ if nearestAny ~= nil then
   local where = nearestAhead and "впереди" or "сзади"
   nearText = math.floor(nearestAnyDist) .. " м, " .. where .. ", " .. math.floor(nearestSpd) .. " км/ч"
 end
-local distText = "нет"
-if S.chaseDist ~= nil then distText = string.format("%.1f м", S.chaseDist) end
+local gapText = "нет"
+if gap ~= nil then gapText = string.format("%.1f м", gap) end
 diagText = string.format("ск %d | угл %d | дрифт:%s | машин:%s | ближ:%s | цель:%s",
   math.floor(speedKmh), math.floor(math.abs(angle)),
-  drifting and "да" or "нет", carsText, nearText, distText)
+  drifting and "да" or "нет", carsText, nearText, gapText)
 end
 
 function script.update(dt)
@@ -297,20 +296,20 @@ end
 
 ui.endTransparentWindow()
 
--- Плашка погони: расстояние в метрах вместо процентов
+-- Плашка погони: показывает зазор в метрах
 local a = S.chaseAlpha
 if a > 0.01 then
   ui.beginTransparentWindow("ndcDriftChase", vec2(math.floor(cx - 150), math.floor(yMain + ph + 12)), vec2(300, 58))
   ui.drawRectFilled(vec2(0, 0), vec2(300, 58), rgbm(0.90, 0.40, 0.05, chaseAlphaBg * a), 0, 10)
   ui.drawRect(vec2(0, 0), vec2(300, 58), rgbm(1.0, 0.7, 0.3, 0.5 * a), 1, 10)
-  local distPart = "—"
-  if S.chaseDist ~= nil then distPart = string.format("%.1f м", S.chaseDist) end
-  centerTextShadowed("CHASE  " .. distPart, ui.Font.Title, 150, 14, rgbm(1, 1, 1, a))
+  local gapPart = "—"
+  if S.chaseGap ~= nil then gapPart = string.format("%.1f м", S.chaseGap) end
+  centerTextShadowed("CHASE  " .. gapPart, ui.Font.Title, 150, 14, rgbm(1, 1, 1, a))
   if S.chaseBonus > 0 then
     centerTextShadowed(string.format("бонус +%d%% к очкам", math.floor(S.chaseBonus * 100 + 0.5)),
       ui.Font.Main, 150, 40, rgbm(1.0, 0.8, 0.4, a))
   else
-    centerTextShadowed("очков нет — дальше " .. C.pointZone .. " м",
+    centerTextShadowed("очков нет — зазор больше " .. C.pointZone .. " м",
       ui.Font.Main, 150, 40, rgbm(1, 1, 1, 0.7 * a))
   end
   ui.endTransparentWindow()
