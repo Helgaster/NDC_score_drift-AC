@@ -27,14 +27,26 @@ chaseFade     = 0.5,   -- плавность появления/скрытия �
 }
 
 -- Внешний вид:
-local bgAlpha     = 0.32  -- прозрачность фона основной плашки (меньше = прозрачнее)
-local chaseAlphaBg = 0.45 -- прозрачность фона плашки CHASE
-local colorTitle  = rgbm(0.30, 0.55, 1.0, 1.0)  -- синее название
-local colorValue  = rgbm(1.0, 1.0, 1.0, 1.0)    -- белые очки
-local colorRate   = rgbm(0.35, 1.0, 0.45, 1.0)  -- насыщенный зелёный прирост
-local colorIdle   = rgbm(0.85, 0.85, 0.90, 0.9) -- приглушённый, когда дрифта нет
-local colorChase  = rgbm(1.0, 0.80, 0.35, 1.0)  -- тёплый бонус погони
-local colorSpin   = rgbm(1.0, 0.28, 0.22, 1.0)  -- красный при развороте
+local bgAlpha      = 0.32  -- прозрачность фона основной плашки
+local chaseAlphaBg = 0.45  -- прозрачность фона плашки CHASE
+local colorTitle   = rgbm(0.30, 0.55, 1.0, 1.0)  -- синее название
+local colorValue   = rgbm(1.0, 1.0, 1.0, 1.0)    -- белые очки
+local colorRate    = rgbm(0.35, 1.0, 0.45, 1.0)  -- насыщенный зелёный прирост
+local colorIdle    = rgbm(0.85, 0.85, 0.90, 0.9) -- приглушённый, когда дрифта нет
+local colorSpin    = rgbm(1.0, 0.28, 0.22, 1.0)  -- красный при развороте
+local colorDiag    = rgbm(1.0, 0.6, 0.1, 1.0)    -- оранжевая диагностика
+local colorError   = rgbm(1.0, 0.3, 0.3, 1.0)    -- красный текст ошибки
+
+-- Совместимость: в новых версиях Lua math.atan2 убрали
+local atan2 = math.atan2 or math.atan
+if not atan2 then
+atan2 = function(y, x)
+  if x == 0 and y == 0 then return 0 end
+  local r = math.asin(y / math.sqrt(x * x + y * y))
+  if x < 0 then r = math.pi - r end
+  return r
+end
+end
 
 --============================== СОСТОЯНИЕ ==============================
 local S = {
@@ -45,45 +57,58 @@ chaseBonus = 0, chaseGained = 0, chaseHold = 0, chaseAlpha = 0,
 spinFlash = 0,
 }
 
+local diagText = "диагностика запускается…"
+
 local function clamp(v, a, b) return math.min(b, math.max(a, v)) end
 
 -- Индекс машины игрока: в мультиплеере игрок не всегда под номером 0
 local function playerIndex()
-local ok, sim = pcall(ac.getSim)
+local ok, sim = pcall(ac.getSimState)
 if ok and sim then
-  local ok2, idx = pcall(function() return sim.focusedCar end)
-  if ok2 and idx ~= nil and idx >= 0 then return idx end
+  local ok2, idx = pcall(function() return sim.playerIndex end)
+  if ok2 and type(idx) == "number" and idx >= 0 then return idx end
 end
 return 0
 end
 
-function script.update(dt)
+--============================== ФИЗИКА =================================
+local function updateInner(dt)
 local idx = playerIndex()
 local car = ac.getCar(idx)
-if not car then return end
+if not car then diagText = "машина не найдена" return end
 
--- Курс машины: по нему считаем угол заноса (работает во всех сборках CSP)
-local fx, fz = 0, 1
-local okH, heading = pcall(function() return car.heading end)
-if okH and heading then
-  fx, fz = math.sin(heading), math.cos(heading)
-end
+local okV, vel = pcall(function() return car.velocity end)
+if not okV or vel == nil then diagText = "нет velocity" return end
 
-local speedMs = car.velocity:length()
+local speedMs = vel:length()
 local speedKmh = speedMs * 3.6
 
+-- Курс машины: сначала пробуем heading, запасной вариант — look
+local fx, fz = 0, 1
+local dirSource = "нет курса"
+local okH, heading = pcall(function() return car.heading end)
+if okH and heading ~= nil then
+  fx, fz = math.sin(heading), math.cos(heading)
+  dirSource = "heading"
+else
+  local okL, look = pcall(function() return car.look end)
+  if okL and look ~= nil then
+    fx, fz = look.x, look.z
+    dirSource = "look"
+  end
+end
+
 local inPit = false
-local okP, pit = pcall(function() return car.isInPitlane end)
-if okP then inPit = pit == true end
+pcall(function() inPit = car.isInPitlane == true end)
 
 local drifting = false
 local angle = 0
 
-if speedMs > C.minSpeedKmh / 3.6 and not inPit then
-  local vx, vz = car.velocity.x, car.velocity.z
+if dirSource ~= "нет курса" and speedMs > C.minSpeedKmh / 3.6 and not inPit then
+  local vx, vz = vel.x, vel.z
   local long = vx * fx + vz * fz
   local lat = vx * fz - vz * fx
-  angle = math.deg(math.atan2(lat, long))
+  angle = math.deg(atan2(lat, long))
   local a = math.abs(angle)
 
   if a > C.maxAngle then
@@ -129,14 +154,18 @@ for i = 0, count - 1 do
       local okC, connected = pcall(function() return c.isConnected end)
       local connectedOk = (not okC) or (connected ~= false)
       if connectedOk then
-        local rel = c.position - car.position
-        local d = rel:length()
-        if d > 2 and d < C.chaseMaxDist
-           and (rel.x * fx + rel.z * fz) > 0
-           and c.speedKmh > C.chaseNeedSpeed
-           and d < dist then
-          target = c
-          dist = d
+        local okPos, cpos = pcall(function() return c.position end)
+        if okPos and cpos ~= nil then
+          local rel = cpos - car.position
+          local d = rel:length()
+          local okSpd, cSpd = pcall(function() return c.speedKmh end)
+          if d > 2 and d < C.chaseMaxDist
+             and (rel.x * fx + rel.z * fz) > 0
+             and okSpd and cSpd and cSpd > C.chaseNeedSpeed
+             and d < dist then
+            target = c
+            dist = d
+          end
         end
       end
     end
@@ -166,6 +195,20 @@ else
   S.chaseAlpha = math.max(0, S.chaseAlpha - dt / C.chaseFade)
 end
 S.spinFlash = math.max(0, S.spinFlash - dt)
+
+-- Диагностика для панели
+local distText = "нет"
+if dist ~= nil and dist ~= math.huge then distText = math.floor(dist) .. " м" end
+diagText = string.format("ск %d | курс:%s | угл %d | дрифт:%s | цель:%s",
+  math.floor(speedKmh), dirSource, math.floor(math.abs(angle)),
+  drifting and "да" or "нет", distText)
+end
+
+function script.update(dt)
+local ok, err = pcall(updateInner, dt)
+if not ok then
+  diagText = "ОШИБКА: " .. tostring(err)
+end
 end
 
 --============================== ОТРИСОВКА ==============================
@@ -178,31 +221,38 @@ ui.textColored(text, color)
 ui.popFont()
 end
 
--- Текст с тенью: читается на прозрачном фоне и на светлой дороге
+-- Текст с тенью: читается на прозрачном фоне
 local function centerTextShadowed(text, font, cx, y, color)
 centerText(text, font, cx + 1, y + 1, rgbm(0, 0, 0, 0.9))
 centerText(text, font, cx, y, color)
 end
 
-function script.drawUI()
+local function drawInner()
 local w = ui.windowWidth()
 local h = ui.windowHeight()
 local cx = w * 0.5
-local pw, ph = 420, 118
--- Панель поднята выше зеркала заднего вида: 20% высоты экрана от верха
-local yMain = h * 0.20
+local pw, ph = 420, 150
+-- Панель поднята ещё выше: 10% высоты экрана от верха
+local yMain = h * 0.10
 
 ui.beginTransparentWindow("ndcDrift", vec2(math.floor(cx - pw / 2), math.floor(yMain)), vec2(pw, ph))
 
--- Полупрозрачный фон и тонкая светлая рамка по краю
+-- Полупрозрачный фон и тонкая синяя рамка
 ui.drawRectFilled(vec2(0, 0), vec2(pw, ph), rgbm(0.05, 0.05, 0.09, bgAlpha), 0, 14)
 ui.drawRect(vec2(0, 0), vec2(pw, ph), rgbm(0.3, 0.55, 1.0, 0.35), 1, 14)
 
 centerText(pluginName, ui.Font.Main, pw / 2, 8, colorTitle)
-centerTextShadowed(string.format("%d", math.floor(S.total + S.current)), ui.Font.Title, pw / 2, 26, colorValue)
+centerTextShadowed(string.format("%d", math.floor(S.total + S.current)), ui.Font.Title, pw / 2, 28, colorValue)
 local rateColor = colorIdle
 if S.current > 0 then rateColor = colorRate end
 centerTextShadowed(string.format("+%.0f   ×%.1f", S.current, S.combo), ui.Font.Main, pw / 2, 84, rateColor)
+
+-- Диагностика: ошибка — красным, обычное состояние — оранжевым
+if string.find(diagText, "ОШИБКА") then
+  centerText(diagText, ui.Font.Main, pw / 2, 112, colorError)
+else
+  centerText(diagText, ui.Font.Main, pw / 2, 112, colorDiag)
+end
 
 ui.endTransparentWindow()
 
@@ -225,5 +275,16 @@ if S.spinFlash > 0 then
   ui.beginTransparentWindow("ndcDriftSpin", vec2(math.floor(cx - 150), math.floor(yS)), vec2(300, 30))
   centerTextShadowed("SPIN OUT", ui.Font.Title, 150, 0, rgbm(colorSpin.r, colorSpin.g, colorSpin.b, math.min(1, S.spinFlash)))
   ui.endTransparentWindow()
+end
+end
+
+function script.drawUI()
+local ok, err = pcall(drawInner)
+if not ok then
+  pcall(function()
+    ui.beginTransparentWindow("ndcDrift", vec2(40, 40), vec2(560, 60))
+    ui.textColored("NDC Drift Score: ошибка " .. tostring(err), colorError)
+    ui.endTransparentWindow()
+  end)
 end
 end
