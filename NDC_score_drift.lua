@@ -425,7 +425,7 @@ if a > 0.01 then
   ui.endTransparentWindow()
 end
 
--- Предупреждение о заносе: только текст с тенью
+-- Предупреждение о срыве: только текст с тенью
 if S.spinFlash > 0 then
   local fa = math.min(1, S.spinFlash)
   local yS = yMain + ph + (a > 0.01 and 96 or 14)
