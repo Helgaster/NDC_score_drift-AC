@@ -4,6 +4,7 @@
 -- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
 -- Плашка CHASE: цель — машина впереди или сбоку вплотную.
 -- Без рамок: фон полностью прозрачный, читаемость держит тень текста.
+-- Гамма: сине-голубая. CHASE / BEST / TOTAL — латиницей по просьбе автора.
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке)
@@ -35,19 +36,19 @@ chaseFade     = 0.5,   -- плавность появления/скрытия �
 
 --============================== ОФОРМЛЕНИЕ ==============================
 local A = {
-gauge      = rgbm(0.55, 0.60, 0.72, 0.55),-- дуга шкалы (серая, как на образце)
-gaugeGlow  = rgbm(0.55, 0.60, 0.72, 0.12),-- ореол дуги
-tick       = rgbm(0.70, 0.75, 0.85, 0.55),-- деления
-needle     = rgbm(0.45, 0.70, 1.00, 1.00),-- маркер угла
+gauge      = rgbm(0.55, 0.62, 0.78, 0.55),-- дуга шкалы, холодный серо-синий
+gaugeGlow  = rgbm(0.45, 0.60, 0.85, 0.12),-- ореол дуги
+tick       = rgbm(0.65, 0.72, 0.85, 0.55),-- деления
+needle     = rgbm(0.40, 0.70, 1.00, 1.00),-- маркер угла, синий
 needleHot  = rgbm(1.00, 0.60, 0.10, 1.00),-- маркер в сильном заносе
-colorAngle = rgbm(0.75, 0.60, 1.00, 0.95),-- градусы
+colorAngle = rgbm(0.50, 0.75, 1.00, 0.95),-- градусы, голубой
 colorValue = rgbm(1.00, 1.00, 1.00, 1.00),-- очки
-colorCombo = rgbm(0.72, 0.45, 1.00, 1.00),-- комбо, фиолетовый как на образце
-colorRate  = rgbm(0.85, 0.90, 1.00, 0.85),-- прирост слева
-colorBest  = rgbm(1.00, 0.85, 0.30, 1.00),-- BEST, жёлтый как на образце
-colorTotal = rgbm(0.80, 0.85, 0.92, 0.85),-- TOTAL
-colorSpin  = rgbm(1.00, 0.28, 0.22, 1.00),-- разворот
-colorDiag  = rgbm(1.00, 0.65, 0.20, 0.70),-- диагностика
+colorCombo = rgbm(0.40, 0.70, 1.00, 1.00),-- комбо, синий (был фиолетовый)
+colorRate  = rgbm(0.70, 0.85, 1.00, 0.90),-- прирост слева
+colorBest  = rgbm(1.00, 0.85, 0.30, 1.00),-- BEST, жёлтый акцент
+colorTotal = rgbm(0.75, 0.85, 0.95, 0.90),-- TOTAL
+colorSpin  = rgbm(1.00, 0.28, 0.22, 1.00),-- занос
+colorDiag  = rgbm(0.70, 0.80, 0.95, 0.60),-- диагностика, приглушённый синий
 colorError = rgbm(1.00, 0.30, 0.30, 1.00),-- ошибка
 chaseTitle = rgbm(1.00, 0.75, 0.30, 1.00),-- заголовок CHASE
 chaseBonus = rgbm(1.00, 0.80, 0.40, 1.00),-- процент бонуса
@@ -369,7 +370,6 @@ local yMain = h * 0.10
 
 ui.beginTransparentWindow("ndcDrift", vec2(math.floor(cx - pw / 2), math.floor(yMain)), vec2(pw, ph))
 
--- Рамки и заливки нет: панель полностью прозрачна, форма дают дуга и текст с тенью
 local gcx, gcy, gr = pw / 2, 108, 78
 
 -- Дуга шкалы с делениями и маркером угла
@@ -381,17 +381,17 @@ centerTextShadowed(string.format("%d°", math.floor(math.abs(S.angle) + 0.5)), u
 -- Крупные очки
 centerTextShadowed(string.format("%d", math.floor(S.total + S.current)), ui.Font.Title, gcx, 60, A.colorValue)
 
--- Комбо по центру, фиолетовое
+-- Комбо по центру, синее
 centerTextShadowed(string.format("×%.1f", S.combo), ui.Font.Main, gcx, 104, A.colorCombo)
 
 -- Прирост слева, BEST справа
-leftTextShadowed(string.format("+%d/S", math.floor(S.pointsRate)), ui.Font.Main, 14, 104, A.colorRate)
+leftTextShadowed(string.format("+%d/СЕК", math.floor(S.pointsRate)), ui.Font.Main, 14, 104, A.colorRate)
 rightTextShadowed("BEST " .. fmtScore(S.best), ui.Font.Main, pw - 14, 104, A.colorBest)
 
 -- TOTAL внизу
 centerTextShadowed("TOTAL " .. fmtScore(S.total), ui.Font.Main, gcx, 132, A.colorTotal)
 
--- Диагностика: ошибка — красным, обычное состояние — приглушённым оранжевым
+-- Диагностика: ошибка — красным, обычное состояние — приглушённым синим
 if string.find(diagText, "ОШИБКА") then
   centerTextShadowed(diagText, ui.Font.Main, gcx, 158, A.colorError)
 else
@@ -419,12 +419,12 @@ if a > 0.01 then
   ui.endTransparentWindow()
 end
 
--- Предупреждение о развороте: только текст с тенью
+-- Предупреждение о заносе: только текст с тенью
 if S.spinFlash > 0 then
   local fa = math.min(1, S.spinFlash)
   local yS = yMain + ph + (a > 0.01 and 96 or 14)
   ui.beginTransparentWindow("ndcDriftSpin", vec2(math.floor(cx - 120), math.floor(yS)), vec2(240, 36))
-  centerTextShadowed("SPIN OUT", ui.Font.Title, 120, 3, rgbm(A.colorSpin.r, A.colorSpin.g, A.colorSpin.b, fa))
+  centerTextShadowed("ЗАНОС", ui.Font.Title, 120, 3, rgbm(A.colorSpin.r, A.colorSpin.g, A.colorSpin.b, fa))
   ui.endTransparentWindow()
 end
 end
