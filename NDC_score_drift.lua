@@ -1,9 +1,5 @@
 -- NDC Drift Score — дрифт-худ в стиле спидометра с дугой -----------------
--- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
--- Центральная цифра — очки ТЕКУЩЕГО заезда: при срыве дрифта обнуляется.
--- Множитель при срыве тоже сбрасывается мгновенно.
--- Плашка CHASE: очки капают вплоть до нулевого зазора, защита от контакта снята.
--- Без рамок: фон полностью прозрачный, гамма сине-голубая.
+
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке)
@@ -45,8 +41,6 @@ colorRate  = rgbm(0.70, 0.85, 1.00, 0.90),-- прирост слева
 colorBest  = rgbm(1.00, 0.85, 0.30, 1.00),-- BEST, жёлтый акцент
 colorTotal = rgbm(0.75, 0.85, 0.95, 0.90),-- TOTAL
 colorSpin  = rgbm(1.00, 0.28, 0.22, 1.00),-- срыв дрифта
-colorDiag  = rgbm(0.70, 0.80, 0.95, 0.60),-- диагностика, приглушённый синий
-colorError = rgbm(1.00, 0.30, 0.30, 1.00),-- ошибка
 chaseTitle = rgbm(1.00, 0.75, 0.30, 1.00),-- заголовок CHASE
 chaseBonus = rgbm(1.00, 0.80, 0.40, 1.00),-- процент бонуса
 chasePts   = rgbm(0.55, 1.00, 0.55, 1.00),-- набранные очки погони
@@ -72,8 +66,6 @@ chaseBonus = 0, chaseGap = nil, chaseHold = 0, chaseAlpha = 0,
 chaseGained = 0,
 spinFlash = 0,
 }
-
-local diagText = "диагностика запускается…"
 
 local function clamp(v, a, b) return math.min(b, math.max(a, v)) end
 
@@ -107,14 +99,14 @@ end
 --============================== ФИЗИКА =================================
 local function updateInner(dt)
 local sim = ac.getSimState()
-if not sim then diagText = "нет sim" return end
+if not sim then return end
 
 local idx = playerIndex()
 local car = ac.getCar(idx)
-if not car then diagText = "машина не найдена" return end
+if not car then return end
 
 local okV, vel = pcall(function() return car.velocity end)
-if not okV or vel == nil then diagText = "нет velocity" return end
+if not okV or vel == nil then return end
 
 local speedMs = vel:length()
 local speedKmh = speedMs * 3.6
@@ -259,19 +251,13 @@ else
 end
 S.spinFlash = math.max(0, S.spinFlash - dt)
 S.angle = angle
-
--- Диагностика для панели
-local gapText = "нет"
-if gap ~= nil then gapText = string.format("%.1f м", gap) end
-diagText = string.format("ск %d | угл %d | дрифт:%s | машин:%d | цель:%s",
-  math.floor(speedKmh), math.floor(math.abs(angle)),
-  drifting and "да" or "нет", carsCount - 1, gapText)
 end
 
 function script.update(dt)
 local ok, err = pcall(updateInner, dt)
 if not ok then
-  diagText = "ОШИБКА: " .. tostring(err)
+  -- Ошибки уходят только в лог игры, на экран не выводятся
+  pcall(ac.log, "NDC Drift Score: ошибка " .. tostring(err))
 end
 end
 
@@ -375,7 +361,7 @@ local function drawInner()
 local w = ui.windowWidth()
 local h = ui.windowHeight()
 local cx = w * 0.5
-local pw, ph = 460, 230
+local pw, ph = 460, 190
 -- Панель выше зеркала: 10% высоты экрана от верха
 local yMain = h * 0.10
 
@@ -401,13 +387,6 @@ rightTextShadowed("BEST " .. fmtScore(S.best), ui.Font.Main, pw - 14, 104, A.col
 
 -- TOTAL внизу: общий счёт за сессию
 centerTextShadowed("TOTAL " .. fmtScore(S.total), ui.Font.Main, gcx, 132, A.colorTotal)
-
--- Диагностика: ошибка — красным, обычное состояние — приглушённым синим
-if string.find(diagText, "ОШИБКА") then
-  centerTextShadowed(diagText, ui.Font.Main, gcx, 158, A.colorError)
-else
-  centerTextShadowed(diagText, ui.Font.Main, gcx, 158, A.colorDiag)
-end
 
 ui.endTransparentWindow()
 
@@ -450,10 +429,7 @@ end
 function script.drawUI()
 local ok, err = pcall(drawInner)
 if not ok then
-  pcall(function()
-    ui.beginTransparentWindow("ndcDrift", vec2(40, 40), vec2(560, 60))
-    ui.textColored("NDC Drift Score: ошибка " .. tostring(err), A.colorError)
-    ui.endTransparentWindow()
-  end)
+  -- Аварийная отрисовка тоже без служебного текста на экране
+  pcall(ac.log, "NDC Drift Score: ошибка отрисовки " .. tostring(err))
 end
 end
