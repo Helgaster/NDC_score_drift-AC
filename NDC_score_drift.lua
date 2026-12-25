@@ -73,6 +73,9 @@ end
 
 --============================== ФИЗИКА =================================
 local function updateInner(dt)
+local sim = ac.getSimState()
+if not sim then diagText = "нет sim" return end
+
 local idx = playerIndex()
 local car = ac.getCar(idx)
 if not car then diagText = "машина не найдена" return end
@@ -143,11 +146,16 @@ else
   S.pointsRate = 0
 end
 
--- Поиск цели впереди (мы — ведомый)
+-- Поиск цели впереди: число машин берём из sim.carsCount —
+-- так же, как в работающем NDC Score
 local target, dist = nil, math.huge
-local okN, carCount = pcall(ac.getCarCount)
-local count = (okN and carCount) or 1
-for i = 0, count - 1 do
+local carsCount = 1
+pcall(function() carsCount = sim.carsCount end)
+local nearestAny, nearestAnyDist = nil, math.huge
+local nearestAhead = false
+local nearestSpd = 0
+
+for i = 0, carsCount - 1 do
   if i ~= idx then
     local c = ac.getCar(i)
     if c then
@@ -158,10 +166,18 @@ for i = 0, count - 1 do
         if okPos and cpos ~= nil then
           local rel = cpos - car.position
           local d = rel:length()
-          local okSpd, cSpd = pcall(function() return c.speedKmh end)
+          if d < nearestAnyDist then
+            nearestAnyDist = d
+            nearestAny = c
+            local ahead = (rel.x * fx + rel.z * fz) > 0
+            nearestAhead = ahead
+            local okSpd, cSpd = pcall(function() return c.speedKmh end)
+            if okSpd and cSpd then nearestSpd = cSpd else nearestSpd = 0 end
+          end
+          local okSpd2, cSpd2 = pcall(function() return c.speedKmh end)
           if d > 2 and d < C.chaseMaxDist
              and (rel.x * fx + rel.z * fz) > 0
-             and okSpd and cSpd and cSpd > C.chaseNeedSpeed
+             and okSpd2 and cSpd2 and cSpd2 > C.chaseNeedSpeed
              and d < dist then
             target = c
             dist = d
@@ -196,12 +212,18 @@ else
 end
 S.spinFlash = math.max(0, S.spinFlash - dt)
 
--- Диагностика для панели
+-- Диагностика для панели: сколько машин видно и где ближайшая
+local carsText = tostring(carsCount - 1)
+local nearText = "нет"
+if nearestAny ~= nil then
+  local where = nearestAhead and "впереди" or "сзади"
+  nearText = math.floor(nearestAnyDist) .. " м, " .. where .. ", " .. math.floor(nearestSpd) .. " км/ч"
+end
 local distText = "нет"
 if dist ~= nil and dist ~= math.huge then distText = math.floor(dist) .. " м" end
-diagText = string.format("ск %d | курс:%s | угл %d | дрифт:%s | цель:%s",
-  math.floor(speedKmh), dirSource, math.floor(math.abs(angle)),
-  drifting and "да" or "нет", distText)
+diagText = string.format("ск %d | угл %d | дрифт:%s | машин:%s | ближ:%s | цель:%s",
+  math.floor(speedKmh), math.floor(math.abs(angle)),
+  drifting and "да" or "нет", carsText, nearText, distText)
 end
 
 function script.update(dt)
@@ -231,8 +253,8 @@ local function drawInner()
 local w = ui.windowWidth()
 local h = ui.windowHeight()
 local cx = w * 0.5
-local pw, ph = 420, 150
--- Панель поднята ещё выше: 10% высоты экрана от верха
+local pw, ph = 460, 150
+-- Панель поднята выше зеркала: 10% высоты экрана от верха
 local yMain = h * 0.10
 
 ui.beginTransparentWindow("ndcDrift", vec2(math.floor(cx - pw / 2), math.floor(yMain)), vec2(pw, ph))
