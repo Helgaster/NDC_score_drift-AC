@@ -1,6 +1,7 @@
 -- NDC Drift Score — дрифт-худ в стиле спидометра с дугой -----------------
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Центральная цифра — очки ТЕКУЩЕГО заезда: при срыве дрифта обнуляется.
+-- Множитель при срыве тоже сбрасывается мгновенно, без плавного спада.
 -- BEST — лучший заезд сессии, TOTAL — общий счёт за сессию.
 -- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
 -- Плашка CHASE: цель — машина впереди или сбоку вплотную.
@@ -19,7 +20,6 @@ pointsBase    = 120,   -- очков/сек при полном угле и 100 
 comboRise     = 0.25,  -- прирост множителя за секунду дрифта
 comboMax      = 10,
 comboHold     = 2.0,   -- пауза (сек), в течение которой дрифт можно продолжить
-comboDecay    = 0.5,   -- скорость спада множителя после паузы
 
 latSpeedDrift = 2.0,   -- боковая скорость (м/с), при которой дрифт считается даже без угла
 
@@ -80,18 +80,20 @@ local diagText = "диагностика запускается…"
 
 local function clamp(v, a, b) return math.min(b, math.max(a, v)) end
 
--- Красивый формат числа: 0 / 980 / 3.7m / 172k
+-- Красивый формат числа: 0 / 980 / 1.5k / 3.7m
 local function fmtScore(n)
 if n >= 1000000 then return string.format("%.1fm", n / 1000000) end
-if n >= 1000 then return string.format("%dk", n / 1000) end
+if n >= 1000 then return string.format("%.1fk", n / 1000) end
 return string.format("%d", math.floor(n + 0.5))
 end
 
--- Заезд завершён: очки уходят в общий счёт и в рекорд, заезд обнуляется
+-- Заезд завершён: очки уходят в общий счёт и в рекорд,
+-- заезд и множитель обнуляются мгновенно
 local function closeRun()
 if S.current > S.best then S.best = S.current end
 S.total = S.total + S.current
 S.current = 0
+S.combo = 1
 end
 
 -- Индекс машины игрока: в мультиплеере игрок не всегда под номером 0
@@ -153,7 +155,7 @@ if speedMs > C.minSpeedKmh / 3.6 and not inPit then
   local a = math.abs(angle)
 
   if a > C.maxAngle then
-    -- Разворот: заезд сгорает ЦЕЛИКОМ — очков нет, в TOTAL не уходят
+    -- Разворот: заезд сгорает ЦЕЛИКОМ, множитель падает до ×1.0 сразу
     if S.combo > 1 then S.spinFlash = 1.2 end
     S.current = 0
     S.combo = 1
@@ -183,9 +185,8 @@ if drifting then
 else
   S.sinceDrift = S.sinceDrift + dt
   if S.sinceDrift > C.comboHold then
-    -- Пауза затянулась: заезд завершён, очки уходят в TOTAL, счётчик — в ноль
+    -- Пауза затянулась: заезд завершён, счётчик в TOTAL, множитель — в ×1.0
     closeRun()
-    S.combo = math.max(1, S.combo - C.comboDecay * dt)
   end
   S.pointsRate = 0
 end
