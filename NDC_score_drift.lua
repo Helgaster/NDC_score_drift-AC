@@ -1,10 +1,13 @@
--- ДРИФТ-ХУД + БОНУС ЗА ПОГОНЮ -------------------------------------------
--- Файл: assettocorsa/apps/lua/drift_chase_hud.lua
+-- NDC Drift Score — дрифт-худ с бонусом за погоню -------------------------
+-- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Дрифт-очки идут всегда (соло / лидер / погоня).
 -- Плашка CHASE появляется, только когда едешь за кем-то,
 -- и добавляет бонус поверх общих очков дрифта.
 
 --============================== НАСТРОЙКИ ==============================
+-- Название плагина (отображается на плашке, синим цветом)
+local pluginName = "NDC Drift Score"
+
 local C = {
 minSpeedKmh   = 25,    -- ниже этой скорости дрифт не считается
 minAngle      = 12,    -- минимальный угол заноса, градусов
@@ -22,6 +25,16 @@ chaseBonusMax = 1.00,  -- +100% очков вплотную
 chaseNeedSpeed= 20,    -- цель должна ехать быстрее (км/ч), чтобы дать бонус
 chaseFade     = 0.5,   -- плавность появления/скрытия плашки, сек
 }
+
+-- Внешний вид:
+local bgAlpha     = 0.32  -- прозрачность фона основной плашки (меньше = прозрачнее)
+local chaseAlphaBg = 0.45 -- прозрачность фона плашки CHASE
+local colorTitle  = rgbm(0.30, 0.55, 1.0, 1.0)  -- синее название
+local colorValue  = rgbm(1.0, 1.0, 1.0, 1.0)    -- белые очки
+local colorRate   = rgbm(0.35, 1.0, 0.45, 1.0)  -- насыщенный зелёный прирост
+local colorIdle   = rgbm(0.85, 0.85, 0.90, 0.9) -- приглушённый, когда дрифта нет
+local colorChase  = rgbm(1.0, 0.80, 0.35, 1.0)  -- тёплый бонус погони
+local colorSpin   = rgbm(1.0, 0.28, 0.22, 1.0)  -- красный при развороте
 
 --============================== СОСТОЯНИЕ ==============================
 local S = {
@@ -165,24 +178,31 @@ ui.textColored(text, color)
 ui.popFont()
 end
 
+-- Текст с тенью: читается на прозрачном фоне и на светлой дороге
+local function centerTextShadowed(text, font, cx, y, color)
+centerText(text, font, cx + 1, y + 1, rgbm(0, 0, 0, 0.9))
+centerText(text, font, cx, y, color)
+end
+
 function script.drawUI()
-local uiState = ac.getUiState()
 local w = ui.windowWidth()
 local h = ui.windowHeight()
 local cx = w * 0.5
 local pw, ph = 420, 118
-local yMain = h * 0.40
+-- Панель поднята выше зеркала заднего вида: 20% высоты экрана от верха
+local yMain = h * 0.20
 
 ui.beginTransparentWindow("ndcDrift", vec2(math.floor(cx - pw / 2), math.floor(yMain)), vec2(pw, ph))
 
--- Основная плашка
-ui.drawRectFilled(vec2(0, 0), vec2(pw, ph), rgbm(0.05, 0.05, 0.09, 0.60), 0, 14)
+-- Полупрозрачный фон и тонкая светлая рамка по краю
+ui.drawRectFilled(vec2(0, 0), vec2(pw, ph), rgbm(0.05, 0.05, 0.09, bgAlpha), 0, 14)
+ui.drawRect(vec2(0, 0), vec2(pw, ph), rgbm(0.3, 0.55, 1.0, 0.35), 1, 14)
 
-centerText("DRIFT", ui.Font.Main, pw / 2, 8, rgbm(0.7, 0.8, 1.0, 0.9))
-centerText(string.format("%d", math.floor(S.total + S.current)), ui.Font.Title, pw / 2, 26, rgbm(1, 1, 1, 1))
-local rateColor = rgbm(1, 1, 1, 0.5)
-if S.current > 0 then rateColor = rgbm(0.3, 1.0, 0.5, 0.95) end
-centerText(string.format("+%.0f   ×%.1f", S.current, S.combo), ui.Font.Main, pw / 2, 84, rateColor)
+centerText(pluginName, ui.Font.Main, pw / 2, 8, colorTitle)
+centerTextShadowed(string.format("%d", math.floor(S.total + S.current)), ui.Font.Title, pw / 2, 26, colorValue)
+local rateColor = colorIdle
+if S.current > 0 then rateColor = colorRate end
+centerTextShadowed(string.format("+%.0f   ×%.1f", S.current, S.combo), ui.Font.Main, pw / 2, 84, rateColor)
 
 ui.endTransparentWindow()
 
@@ -190,10 +210,11 @@ ui.endTransparentWindow()
 local a = S.chaseAlpha
 if a > 0.01 then
   ui.beginTransparentWindow("ndcDriftChase", vec2(math.floor(cx - 150), math.floor(yMain + ph + 12)), vec2(300, 58))
-  ui.drawRectFilled(vec2(0, 0), vec2(300, 58), rgbm(1.0, 0.45, 0.05, 0.70 * a), 0, 10)
-  centerText(string.format("CHASE  +%d%%", math.floor(S.chaseBonus * 100 + 0.5)), ui.Font.Title, 150, 14, rgbm(1, 1, 1, a))
+  ui.drawRectFilled(vec2(0, 0), vec2(300, 58), rgbm(0.90, 0.40, 0.05, chaseAlphaBg * a), 0, 10)
+  ui.drawRect(vec2(0, 0), vec2(300, 58), rgbm(1.0, 0.7, 0.3, 0.5 * a), 1, 10)
+  centerTextShadowed(string.format("CHASE  +%d%%", math.floor(S.chaseBonus * 100 + 0.5)), ui.Font.Title, 150, 14, rgbm(1, 1, 1, a))
   if S.chaseGained > 1 then
-    centerText(string.format("бонус: +%.0f", S.chaseGained), ui.Font.Main, 150, 44, rgbm(1.0, 0.8, 0.4, a))
+    centerTextShadowed(string.format("бонус: +%.0f", S.chaseGained), ui.Font.Main, 150, 40, rgbm(1.0, 0.8, 0.4, a))
   end
   ui.endTransparentWindow()
 end
@@ -202,7 +223,7 @@ end
 if S.spinFlash > 0 then
   local yS = yMain + ph + (a > 0.01 and 78 or 14)
   ui.beginTransparentWindow("ndcDriftSpin", vec2(math.floor(cx - 150), math.floor(yS)), vec2(300, 30))
-  centerText("SPIN OUT", ui.Font.Title, 150, 0, rgbm(1, 0.25, 0.2, math.min(1, S.spinFlash)))
+  centerTextShadowed("SPIN OUT", ui.Font.Title, 150, 0, rgbm(colorSpin.r, colorSpin.g, colorSpin.b, math.min(1, S.spinFlash)))
   ui.endTransparentWindow()
 end
 end
