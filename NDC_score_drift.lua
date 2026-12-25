@@ -1,10 +1,8 @@
 -- NDC Drift Score — дрифт-худ в стиле спидометра с дугой -----------------
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Центральная цифра — очки ТЕКУЩЕГО заезда: при срыве дрифта обнуляется.
--- Множитель при срыве тоже сбрасывается мгновенно, без плавного спада.
--- BEST — лучший заезд сессии, TOTAL — общий счёт за сессию.
--- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
--- Плашка CHASE: цель — машина впереди или сбоку вплотную.
+-- Множитель при срыве тоже сбрасывается мгновенно.
+-- Плашка CHASE: очки капают вплоть до нулевого зазора, защита от контакта снята.
 -- Без рамок: фон полностью прозрачный, гамма сине-голубая.
 
 --============================== НАСТРОЙКИ ==============================
@@ -27,7 +25,6 @@ chaseMaxDist  = 60,    -- дальше цели плашка не показыв
 distanceOffset= 4.0,   -- вычет габаритов двух машин: зазор = дистанция центров минус это
 aheadBack     = -1.5,  -- цель считается, пока её центр не ушёл позади вашего дальше этого (м)
 pointZone     = 10,    -- очки за погоню, когда зазор меньше этого (м)
-contactZone   = 0.5,   -- зазор меньше этого = контакт, очки за погоню замирают
 chaseBonusMin = 0.15,  -- +15% очков на границе зоны pointZone
 chaseBonusMax = 1.00,  -- +100% очков при зазоре около нуля
 chaseNeedSpeed= 20,    -- цель должна ехать быстрее (км/ч), чтобы дать бонус
@@ -47,7 +44,7 @@ colorCombo = rgbm(0.40, 0.70, 1.00, 1.00),-- комбо, синий
 colorRate  = rgbm(0.70, 0.85, 1.00, 0.90),-- прирост слева
 colorBest  = rgbm(1.00, 0.85, 0.30, 1.00),-- BEST, жёлтый акцент
 colorTotal = rgbm(0.75, 0.85, 0.95, 0.90),-- TOTAL
-colorSpin  = rgbm(1.00, 0.28, 0.22, 1.00),-- занос
+colorSpin  = rgbm(1.00, 0.28, 0.22, 1.00),-- срыв дрифта
 colorDiag  = rgbm(0.70, 0.80, 0.95, 0.60),-- диагностика, приглушённый синий
 colorError = rgbm(1.00, 0.30, 0.30, 1.00),-- ошибка
 chaseTitle = rgbm(1.00, 0.75, 0.30, 1.00),-- заголовок CHASE
@@ -94,6 +91,7 @@ if S.current > S.best then S.best = S.current end
 S.total = S.total + S.current
 S.current = 0
 S.combo = 1
+S.chaseGained = 0
 end
 
 -- Индекс машины игрока: в мультиплеере игрок не всегда под номером 0
@@ -161,6 +159,7 @@ if speedMs > C.minSpeedKmh / 3.6 and not inPit then
     S.combo = 1
     S.driftTime = 0
     S.sinceDrift = C.comboHold
+    S.chaseGained = 0
   elseif a >= C.minAngle and long > 0 then
     -- Обычный дрифт: угол заноса достаточный
     drifting = true
@@ -229,9 +228,10 @@ if target ~= nil and dist < math.huge then
 end
 S.chaseGap = gap
 
--- Бонус за погоню: зазор меньше pointZone
-if gap ~= nil and gap <= C.pointZone and S.pointsRate > 0 and gap >= C.contactZone then
-  local t = clamp(1 - (gap - C.contactZone) / (C.pointZone - C.contactZone), 0, 1)
+-- Бонус за погоню: зазор меньше pointZone.
+-- Защиты от контакта нет: вплотную очки идут на максимуме.
+if gap ~= nil and gap <= C.pointZone and S.pointsRate > 0 then
+  local t = clamp(1 - gap / C.pointZone, 0, 1)
   S.chaseBonus = C.chaseBonusMin + (C.chaseBonusMax - C.chaseBonusMin) * t
   S.chaseHold = C.comboHold
   local extra = S.pointsRate * S.chaseBonus * dt
@@ -240,9 +240,13 @@ if gap ~= nil and gap <= C.pointZone and S.pointsRate > 0 and gap >= C.contactZo
   if S.current > S.best then S.best = S.current end
 elseif S.chaseHold > 0 then
   S.chaseHold = math.max(0, S.chaseHold - dt)
-  if S.chaseHold <= 0 then S.chaseBonus = 0 end
+  if S.chaseHold <= 0 then
+    S.chaseBonus = 0
+    S.chaseGained = 0
+  end
 else
   S.chaseBonus = 0
+  S.chaseGained = 0
 end
 
 -- Плавное появление плашки
@@ -407,31 +411,38 @@ end
 
 ui.endTransparentWindow()
 
--- Плашка погони: без фона и рамки, только текст с тенью
+-- Плашка погони: три состояния, без фона и рамки
 local a = S.chaseAlpha
 if a > 0.01 then
   ui.beginTransparentWindow("ndcDriftChase", vec2(math.floor(cx - 160), math.floor(yMain + ph + 12)), vec2(320, 74))
   local gapPart = "—"
   if S.chaseGap ~= nil then gapPart = string.format("%.1f м", S.chaseGap) end
   centerTextShadowed("CHASE · " .. gapPart, ui.Font.Title, 160, 4, rgbm(A.chaseTitle.r, A.chaseTitle.g, A.chaseTitle.b, a))
-  if S.chaseBonus > 0 then
+  if S.chaseGap == nil then
+    -- Цели нет вообще
+    centerTextShadowed("цели нет", ui.Font.Main, 160, 34, rgbm(1, 1, 1, 0.6 * a))
+  elseif S.chaseBonus > 0 then
     centerTextShadowed(string.format("бонус +%d%% к очкам", math.floor(S.chaseBonus * 100 + 0.5)),
       ui.Font.Main, 160, 34, rgbm(A.chaseBonus.r, A.chaseBonus.g, A.chaseBonus.b, a))
     centerTextShadowed(string.format("набрано +%d", math.floor(S.chaseGained)),
       ui.Font.Main, 160, 54, rgbm(A.chasePts.r, A.chasePts.g, A.chasePts.b, a))
+  elseif S.chaseGap > C.pointZone then
+    centerTextShadowed("очков нет — дальше " .. C.pointZone .. " м",
+      ui.Font.Main, 160, 34, rgbm(1, 1, 1, 0.65 * a))
   else
-    centerTextShadowed("очков нет — зазор больше " .. C.pointZone .. " м",
+    -- В зоне, но дрифта нет
+    centerTextShadowed("дрифтуй — очки поедут",
       ui.Font.Main, 160, 34, rgbm(1, 1, 1, 0.65 * a))
   end
   ui.endTransparentWindow()
 end
 
--- Предупреждение о срыве: только текст с тенью
+-- Предупреждение о срыве дрифта: только текст с тенью
 if S.spinFlash > 0 then
   local fa = math.min(1, S.spinFlash)
   local yS = yMain + ph + (a > 0.01 and 96 or 14)
-  ui.beginTransparentWindow("ndcDriftSpin", vec2(math.floor(cx - 120), math.floor(yS)), vec2(240, 36))
-  centerTextShadowed("СРЫВ ДРИФТА", ui.Font.Title, 120, 3, rgbm(A.colorSpin.r, A.colorSpin.g, A.colorSpin.b, fa))
+  ui.beginTransparentWindow("ndcDriftSpin", vec2(math.floor(cx - 160), math.floor(yS)), vec2(320, 36))
+  centerTextShadowed("СРЫВ ДРИФТА", ui.Font.Title, 160, 3, rgbm(A.colorSpin.r, A.colorSpin.g, A.colorSpin.b, fa))
   ui.endTransparentWindow()
 end
 end
