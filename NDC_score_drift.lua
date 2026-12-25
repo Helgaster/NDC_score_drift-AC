@@ -1,6 +1,4 @@
 -- NDC Drift Score — дрифт-худ в стиле спидометра с дугой -----------------
--- ВЕРСИЯ v2 — без drawLineStrip. Если на панели видна строка с "v2",
--- значит, исполняется правильный файл.
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Дрифт-очки идут всегда (соло / лидер / погоня).
 -- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
@@ -76,7 +74,7 @@ chaseBonus = 0, chaseGap = nil, chaseHold = 0, chaseAlpha = 0,
 spinFlash = 0,
 }
 
-local diagText = "v2 · диагностика запускается…"
+local diagText = "диагностика запускается…"
 
 local function clamp(v, a, b) return math.min(b, math.max(a, v)) end
 
@@ -251,7 +249,7 @@ S.angle = angle
 -- Диагностика для панели
 local gapText = "нет"
 if gap ~= nil then gapText = string.format("%.1f м", gap) end
-diagText = string.format("v2 | ск %d | угл %d | дрифт:%s | машин:%d | цель:%s",
+diagText = string.format("ск %d | угл %d | дрифт:%s | машин:%d | цель:%s",
   math.floor(speedKmh), math.floor(math.abs(angle)),
   drifting and "да" or "нет", carsCount - 1, gapText)
 end
@@ -318,7 +316,7 @@ local ang = math.pi * (1 + t)   -- 180° .. 360°
 return vec2(cx + r * math.cos(ang), cy + r * math.sin(ang))
 end
 
--- Дуга из коротких отрезков: drawLineStrip в v2 не используется нигде
+-- Дуга из коротких отрезков: вместо drawLineStrip, которой нет в вашей сборке
 local function drawArc(cx, cy, r, color, width, segments)
 local n = segments or 40
 for i = 0, n - 1 do
@@ -428,7 +426,7 @@ local ok, err = pcall(drawInner)
 if not ok then
   pcall(function()
     ui.beginTransparentWindow("ndcDrift", vec2(40, 40), vec2(560, 60))
-    ui.textColored("NDC Drift Score (v2): ошибка " .. tostring(err), A.colorError)
+    ui.textColored("NDC Drift Score: ошибка " .. tostring(err), A.colorError)
     ui.endTransparentWindow()
   end)
 end
