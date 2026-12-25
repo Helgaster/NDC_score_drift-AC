@@ -1,9 +1,8 @@
 -- NDC Drift Score — дрифт-худ с бонусом за погоню -------------------------
 -- Файл: assettocorsa/apps/lua/ndc_drift_score.lua
 -- Дрифт-очки идут всегда (соло / лидер / погоня).
+-- Перекладка не рвёт начисление: дрифт считается и по боковой скорости.
 -- Плашка CHASE: цель — машина впереди или сбоку вплотную.
--- Задним бампером к цели погоня не включается.
--- Очки капают, когда зазор до цели меньше pointZone метров.
 
 --============================== НАСТРОЙКИ ==============================
 -- Название плагина (отображается на плашке, синим цветом)
@@ -19,6 +18,9 @@ comboRise     = 0.25,  -- прирост множителя за секунду 
 comboMax      = 10,
 comboHold     = 2.0,   -- пауза (сек), в течение которой дрифт можно продолжить
 comboDecay    = 0.5,   -- скорость спада множителя после паузы
+
+latSpeedDrift = 2.0,   -- машина боком едет быстрее этого (м/с) — дрифт считается
+                       -- даже если угол провалился (перекладка из поворота в поворот)
 
 chaseMaxDist  = 60,    -- дальше цели плашка не показывается (м, между центрами)
 distanceOffset= 4.0,   -- вычет габаритов двух машин: зазор = дистанция центров минус это
@@ -114,11 +116,13 @@ pcall(function() inPit = car.isInPitlane == true end)
 
 local drifting = false
 local angle = 0
+local latSpeed = 0
 
 if speedMs > C.minSpeedKmh / 3.6 and not inPit then
   local vx, vz = vel.x, vel.z
   local long = vx * fx + vz * fz
   local lat = vx * fz - vz * fx
+  latSpeed = math.abs(lat)
   angle = math.deg(atan2(lat, long))
   local a = math.abs(angle)
 
@@ -130,14 +134,21 @@ if speedMs > C.minSpeedKmh / 3.6 and not inPit then
     S.driftTime = 0
     S.sinceDrift = C.comboHold
   elseif a >= C.minAngle and long > 0 then
+    -- Обычный дрифт: угол заноса достаточный
+    drifting = true
+  elseif latSpeed >= C.latSpeedDrift and S.sinceDrift < C.comboHold then
+    -- Перекладка: угол провалился, но машина всё ещё скользит боком.
+    -- Продолжаем начисление без разрыва, пока не прошло comboHold секунд.
     drifting = true
   end
 end
 
 -- Очки за дрифт
 if drifting then
-  local a = math.abs(angle)
-  local angleFactor = clamp((a - C.minAngle) / (C.angleFull - C.minAngle), 0, 1)
+  local a = math.max(math.abs(angle), 0)
+  -- При перекладке (угол мал) фактор угла держим на минимуме,
+  -- чтобы очки капали, но слабее, чем в полном заносе
+  local angleFactor = clamp((a - 5) / (C.angleFull - 5), 0.15, 1)
   local speedFactor = clamp((speedKmh - C.minSpeedKmh) / 100, 0.15, 1.4)
   S.pointsRate = C.pointsBase * angleFactor * speedFactor * S.combo
   S.current = S.current + S.pointsRate * dt
@@ -155,8 +166,6 @@ else
 end
 
 -- Поиск цели: машина ВПЕРЕДИ ПО ХОДУ ДВИЖЕНИЯ или РЯДОМ ВПЛОТНУЮ.
--- У заднего ведомого относительно лидера центр на ~4,5 м позади —
--- порог aheadBack его отсекает, у лидера плашка не включается.
 local target, dist = nil, math.huge
 local carsCount = 1
 pcall(function() carsCount = sim.carsCount end)
@@ -184,7 +193,6 @@ for i = 0, carsCount - 1 do
             local okSpd, cSpd = pcall(function() return c.speedKmh end)
             if okSpd and cSpd then nearestSpd = cSpd else nearestSpd = 0 end
           end
-          -- Кандидат: не позади оси, в радиусе, едет
           if isAhead and d < C.chaseMaxDist then
             local okSpd2, cSpd2 = pcall(function() return c.speedKmh end)
             if okSpd2 and cSpd2 and cSpd2 > C.chaseNeedSpeed and d < dist then
@@ -198,8 +206,7 @@ for i = 0, carsCount - 1 do
   end
 end
 
--- Зазор: дистанция центров минус габариты машин.
--- При впритык бампером и боком даёт честные 0–1 м.
+-- Зазор: дистанция центров минус габариты машин
 local gap = nil
 if target ~= nil and dist < math.huge then
   gap = math.max(0, dist - C.distanceOffset)
@@ -239,9 +246,9 @@ if nearestAny ~= nil then
 end
 local gapText = "нет"
 if gap ~= nil then gapText = string.format("%.1f м", gap) end
-diagText = string.format("ск %d | угл %d | дрифт:%s | машин:%s | ближ:%s | цель:%s",
-  math.floor(speedKmh), math.floor(math.abs(angle)),
-  drifting and "да" or "нет", carsText, nearText, gapText)
+diagText = string.format("ск %d | угл %d | бок %.1f | дрифт:%s | машин:%s | цель:%s",
+  math.floor(speedKmh), math.floor(math.abs(angle)), latSpeed,
+  drifting and "да" or "нет", carsText, gapText)
 end
 
 function script.update(dt)
